@@ -544,6 +544,30 @@ defmodule PlazaQL.ParserTest do
       expr = parse_expr!(":down")
       assert {:atom, :down, _} = expr
     end
+
+    test "known atom literal still parses as an atom" do
+      expr = parse_expr!(":distance")
+      assert {:atom, :distance, _} = expr
+    end
+
+    test "unknown atom literal degrades to a string without interning an atom" do
+      assert_raise ArgumentError, fn ->
+        :erlang.binary_to_existing_atom("zzatomprobe_unique", :utf8)
+      end
+
+      [{:bare_output, expr, _}] =
+        parse!(~s|search(node).filter(t["k"] == :zzatomprobe_unique);|)
+
+      assert {:search, :node, _,
+              [
+                {:method, :filter_expr,
+                 {:bin_op, :eq, {:tag_access, "k", _}, {:string, "zzatomprobe_unique", _}, _}, _}
+              ], _} = expr
+
+      assert_raise ArgumentError, fn ->
+        :erlang.binary_to_existing_atom("zzatomprobe_unique", :utf8)
+      end
+    end
   end
 
   # ── Source positions ───────────────────────────────────────────────

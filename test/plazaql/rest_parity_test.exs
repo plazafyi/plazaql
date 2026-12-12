@@ -428,9 +428,11 @@ defmodule PlazaQL.RestParityTest do
       assert plan!("search(node).sort(by: :name);").output_options.sort == :name
     end
 
-    test ".sort(:osm_id) is .sort(by: :osm_id); other atoms are errors" do
+    test ".sort(:osm_id) is .sort(by: :osm_id); unknown atom literals are errors" do
       assert plan!("search(node).sort(:osm_id);").output_options.sort == :osm_id
-      assert error!("search(node).sort(:height);").message =~ "`.sort(by: ...)` takes :osm_id"
+      # Unknown atom literals are not interned and degrade to string constants,
+      # so this is the constant-string error rather than an unknown sort mode.
+      assert error!("search(node).sort(:height);").message =~ "sorts by a constant string"
     end
 
     test ".sort(id()) sorts by the element id" do

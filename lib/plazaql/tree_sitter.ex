@@ -822,9 +822,8 @@ defmodule PlazaQL.TreeSitter do
     name_el = field_child(el, "name")
     comp_name = text_content(name_el) |> String.trim()
 
-    # Safe: constrained to known computation names
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    comp_atom = String.to_atom(comp_name)
+    # Safe: the grammar constrains names to the known computation set.
+    comp_atom = String.to_existing_atom(comp_name)
 
     # arguments is a repeated field — collect all children with field="arguments"
     arg_els = field_children(el, "arguments")
@@ -1000,9 +999,27 @@ defmodule PlazaQL.TreeSitter do
         |> String.trim()
       end
 
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    atom = Map.get_lazy(@literal_atoms, name, fn -> String.to_atom(name) end)
-    {:atom, atom, pos}
+    case Map.fetch(@literal_atoms, name) do
+      {:ok, atom} ->
+        {:atom, atom, pos}
+
+      :error ->
+        # Never intern an unknown atom literal. The BEAM atom table is finite
+        # (about 1M entries) and atoms are never garbage collected, so a public
+        # query full of novel `:name` literals could abort the VM. An atom that
+        # already exists stays an atom for AST/type-checking compatibility;
+        # anything else degrades to a plain string scalar.
+        case existing_atom(name) do
+          {:ok, atom} -> {:atom, atom, pos}
+          :error -> {:string, name, pos}
+        end
+    end
+  end
+
+  defp existing_atom(name) do
+    {:ok, String.to_existing_atom(name)}
+  rescue
+    ArgumentError -> :error
   end
 
   defp transform_bare_identifier(el) do
@@ -1241,8 +1258,7 @@ defmodule PlazaQL.TreeSitter do
     case func_name do
       name when name in ["number", "is_number"] ->
         arg = if children != [], do: transform_expression(hd(children)), else: nil
-        # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-        {:coerce_func, String.to_atom(name), arg, pos}
+        {:coerce_func, String.to_existing_atom(name), arg, pos}
 
       name when name in ["starts_with", "ends_with", "str_contains"] ->
         {arg1, arg2} =
@@ -1252,8 +1268,7 @@ defmodule PlazaQL.TreeSitter do
             _ -> {nil, nil}
           end
 
-        # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-        {:str_func, String.to_atom(name), arg1, arg2, pos}
+        {:str_func, String.to_existing_atom(name), arg1, arg2, pos}
 
       "size" ->
         arg = if children != [], do: transform_expression(hd(children)), else: nil
@@ -1267,12 +1282,10 @@ defmodule PlazaQL.TreeSitter do
         overlap_fraction_node(arg, pos)
 
       name when name in ["id", "type", "lat", "lon"] ->
-        # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-        {:prop_access, String.to_atom(name), pos}
+        {:prop_access, String.to_existing_atom(name), pos}
 
       name when name in ["is_closed", "elevation", "length", "area"] ->
-        # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-        {:geom_func, String.to_atom(name), pos}
+        {:geom_func, String.to_existing_atom(name), pos}
 
       _ ->
         # Unknown function — try to transform as expression
@@ -1295,16 +1308,14 @@ defmodule PlazaQL.TreeSitter do
     pos = make_pos(el)
     name_el = field_child(el, "name")
     name = text_content(name_el) |> String.trim()
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    {:prop_access, String.to_atom(name), pos}
+    {:prop_access, String.to_existing_atom(name), pos}
   end
 
   defp transform_geom_function(el) do
     pos = make_pos(el)
     name_el = field_child(el, "name")
     name = text_content(name_el) |> String.trim()
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    {:geom_func, String.to_atom(name), pos}
+    {:geom_func, String.to_existing_atom(name), pos}
   end
 
   defp transform_coerce_function(el) do
@@ -1314,8 +1325,7 @@ defmodule PlazaQL.TreeSitter do
     children = named_children(el)
     arg_el = Enum.find(children, fn c -> get_field(c) != "name" end)
     arg = if arg_el, do: transform_expression(arg_el), else: nil
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    {:coerce_func, String.to_atom(name), arg, pos}
+    {:coerce_func, String.to_existing_atom(name), arg, pos}
   end
 
   defp transform_string_function(el) do
@@ -1324,8 +1334,7 @@ defmodule PlazaQL.TreeSitter do
     name = text_content(name_el) |> String.trim()
     children = named_children(el) |> Enum.reject(fn c -> get_field(c) == "name" end)
 
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    func_atom = String.to_atom(name)
+    func_atom = String.to_existing_atom(name)
 
     case children do
       [arg1, arg2] ->
